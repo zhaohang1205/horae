@@ -218,7 +218,7 @@ impl<'a> App<'a> {
         }
 
         // 加载当前视图的任务（今日/明日带展示用到期时间）。
-        let tasks: Vec<(task::Task, Option<i64>)> = match self.view {
+        let mut tasks: Vec<(task::Task, Option<i64>)> = match self.view {
             View::Today | View::Tomorrow => {
                 let mut ts = if self.view == View::Today {
                     today
@@ -290,6 +290,15 @@ impl<'a> App<'a> {
                 }
             }
         };
+
+        if self.view == View::Done {
+            tasks.sort_by(|(left, _), (right, _)| {
+                right
+                    .completed_at
+                    .cmp(&left.completed_at)
+                    .then_with(|| right.created_at.cmp(&left.created_at))
+            });
+        }
 
         // 单次查询取所有行的标签，避免逐行 `get_task_tags`。
         let ids: Vec<&str> = tasks.iter().map(|(t, _)| t.id.as_str()).collect();

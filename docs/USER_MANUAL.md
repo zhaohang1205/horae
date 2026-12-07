@@ -143,6 +143,8 @@ Launch `horae` for the three-pane dashboard: **Guide** (left), **Task List** (ce
 | --- | --- | --- |
 | `h` `j` `k` `l` / arrows | **Navigation** | Switch panes / move cursor (`g` top, `G` bottom) |
 | `J` / `K` | **Navigation** | Jump to **Today** / **Tomorrow** view |
+The Done view sorts by completion time, newest first. Legacy tasks without a completion time appear last, with creation time breaking ties.
+
 | `1`–`9`, `0` | **Views** | `1` Inbox, `2` Next, `3` Scheduled, `4` Waiting, `5` Someday, `6` Reference, `7` Done, `8` Archived, `9` Tags, `0` Quotes |
 | `W` / `M` / `r` | **Modules** | GTD Workflow (`W`) / Settings & Profiles (`M`) / 4-step Weekly Review (`r`, `R` next step) |
 | `a` / `Enter` / `e` / `n` | **Capture & Edit** | Capture (`a`), organize/edit (`Enter`/`e`), edit Markdown notes in `$EDITOR` (`n`) |
