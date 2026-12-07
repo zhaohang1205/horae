@@ -961,7 +961,8 @@ fn cli_todoist_configure_stores_the_optional_sync_policies() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains("Delete remote on archive: false")
-            && stdout.contains("Prefer Todoist on conflict: false"),
+            && stdout.contains("Prefer Todoist on conflict: false")
+            && stdout.contains("Auto-sync interval: off"),
         "默认应关闭两个可选行为，实际: {stdout}"
     );
 

@@ -357,6 +357,7 @@ fn zh_arg_help(path: &str, arg: &str) -> Option<&'static str> {
         ("todoist configure", "token_env") => "读取个人 API Token 的环境变量名（默认 TODOIST_API_TOKEN）",
         ("todoist configure", "delete_remote_on_archive") => "归档 Horae 任务时同时删除关联的 Todoist 任务",
         ("todoist configure", "prefer_remote_on_conflict") => "两端同时修改同一任务时以 Todoist 为准，而不是暂停同步等待人工裁决",
+        ("todoist configure", "prefer_newer_on_conflict") => "两端更新时间至少相差 5 秒时，采用较新版本",
         ("todoist resolve", "todoist_id") => "要裁决的冲突对应的 Todoist 任务 ID",
         ("todoist resolve", "side") => "保留哪一侧：`horae` 保留本地任务并回推，`todoist` 采用远端版本",
         ("watch", "dir") => "要监视的同步文件夹（默认 ~/.config/horae/sync）",

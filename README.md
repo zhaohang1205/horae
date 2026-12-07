@@ -107,7 +107,7 @@ Cold-process wall-clock latency measured over 50 consecutive invocations per com
     <img src="assets/screenshots/en/themes-showcase.png" width="100%" alt="2x2 showcase of Tokyo Night, Catppuccin Latte, Jade Horse, and Gruvbox themes.">
   </p>
 - **Phone capture & push**: Reconcile a Syncthing folder (`horae watch`), push due-task alerts via `ntfy`, or chat with a Feishu / Lark bot over WebSocket (`horae feishu listen`) without needing a public IP.
-- **Optional Todoist sync**: Bidirectionally sync one Todoist project. Configure with only an API token to select Inbox automatically, or pass a project ID; project tasks import into Horae and local tasks opt in with `@todoist`. Sync runs on demand from the CLI or TUI, and the token stays in an environment variable.
+- **Optional Todoist sync**: Bidirectionally sync one Todoist project. Configure with only an API token to select Inbox automatically, or pass a project ID; project tasks import into Horae and local tasks opt in with `@todoist`. Sync can run on demand from the CLI or TUI, or automatically at a configured interval while the TUI is open. The token stays in an environment variable. Simultaneous edits are reviewed manually by default, with an optional newer-version policy. See [the Todoist guide](docs/USER_MANUAL.md#todoist).
 
 For the **complete daily GTD workflow, quick-add syntax tables, full CLI & keybinding reference, and Hyprland / Waybar / Syncthing / ntfy / Feishu setup recipes**, see the **[User Manual](docs/USER_MANUAL.md)**.
 

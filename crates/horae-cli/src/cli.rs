@@ -572,6 +572,9 @@ pub enum TodoistAction {
         /// Resolve simultaneous edits in favour of Todoist instead of stopping for review
         #[arg(long)]
         prefer_remote_on_conflict: bool,
+        /// Resolve conflicts in favour of the version updated at least five seconds later
+        #[arg(long, conflicts_with = "prefer_remote_on_conflict")]
+        prefer_newer_on_conflict: bool,
     },
     /// Run one bidirectional synchronization pass
     Sync,

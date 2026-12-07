@@ -530,7 +530,8 @@ impl<'a> App<'a> {
         mod_group.push(("W", View::Workflow));
 
         for (key, v) in mod_group {
-            let active = cur == v;
+            let active =
+                cur == v && !(is_left_pane && self.sidebar_sync_selected && v == View::Workflow);
             let (icon, label) = match v {
                 View::Review => (
                     self.icon(Icon::Review),
@@ -597,6 +598,36 @@ impl<'a> App<'a> {
                     Span::raw(format!("{} {}", padded_label, cnt_str)),
                 ]));
             }
+        }
+        if self.todoist_panel.config.is_some() {
+            let selected = is_left_pane && self.sidebar_sync_selected;
+            let mut action_style = Style::default().fg(self.theme.accent);
+            if selected {
+                action_style = action_style.add_modifier(Modifier::BOLD | Modifier::REVERSED);
+            }
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!(
+                        " {} {} {}",
+                        if selected {
+                            self.icon(Icon::Active)
+                        } else {
+                            " "
+                        },
+                        "y",
+                        self.icon(Icon::Sync)
+                    ),
+                    action_style,
+                ),
+                Span::styled(
+                    format!(" {}", tr!(self.lang, "Todoist 同步", "Sync Todoist")),
+                    if selected {
+                        action_style
+                    } else {
+                        Style::default().fg(self.theme.fg)
+                    },
+                ),
+            ]));
         }
         if spacious {
             lines.push(Line::from(""));

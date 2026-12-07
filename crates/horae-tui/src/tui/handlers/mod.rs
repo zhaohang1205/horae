@@ -328,6 +328,12 @@ impl<'a> AppHandlers for App<'a> {
         if self.handle_system_keys(key)? {
             return Ok(());
         }
+        if self.handle_todoist_sync_key(key)? {
+            return Ok(());
+        }
+        if self.handle_sidebar_action_enter(key)? {
+            return Ok(());
+        }
         if self.handle_navigation_keys(key)? {
             return Ok(());
         }

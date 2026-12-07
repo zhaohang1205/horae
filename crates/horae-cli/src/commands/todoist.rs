@@ -13,6 +13,7 @@ pub fn run(conn: &Connection, action: TodoistAction, profile: Option<&str>) -> R
             token_env,
             delete_remote_on_archive,
             prefer_remote_on_conflict,
+            prefer_newer_on_conflict,
         } => {
             if token_env.trim().is_empty() {
                 bail!("token environment variable must not be empty");
@@ -46,6 +47,12 @@ pub fn run(conn: &Connection, action: TodoistAction, profile: Option<&str>) -> R
                 token_env: token_env.to_string(),
                 delete_remote_on_archive,
                 prefer_remote_on_conflict,
+                prefer_newer_on_conflict,
+                auto_sync_interval_mins: profile_config
+                    .todoist
+                    .as_ref()
+                    .map(|old| old.auto_sync_interval_mins)
+                    .unwrap_or_default(),
             });
             config.upsert_profile(&name, updated);
             config.save()?;
@@ -85,6 +92,21 @@ pub fn run(conn: &Connection, action: TodoistAction, profile: Option<&str>) -> R
                     println!(
                         "Prefer Todoist on conflict: {}",
                         todoist.prefer_remote_on_conflict
+                    );
+                    println!(
+                        "Prefer newer on conflict: {}",
+                        todoist.prefer_newer_on_conflict
+                    );
+                    println!(
+                        "Auto-sync interval: {}",
+                        if todoist.auto_sync_interval_mins == 0 {
+                            "off".to_string()
+                        } else {
+                            format!(
+                                "{} minutes while Horae is open",
+                                todoist.auto_sync_interval_mins
+                            )
+                        }
                     );
                     match horae_core::todoist::sync_status(conn)? {
                         Some(status) if status.last_sync_at > 0 => {

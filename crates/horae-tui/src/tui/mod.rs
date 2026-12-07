@@ -213,6 +213,7 @@ fn run_app(
             app.check_notifications();
             app.refresh_pomo();
             app.check_omarchy_theme_sync();
+            app.check_auto_todoist_sync();
             app.check_voice_timeout();
             if app.needs_clear
                 || app.pomo.phase != horae_core::model::pomodoro::Phase::Idle

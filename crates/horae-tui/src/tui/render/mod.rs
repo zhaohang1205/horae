@@ -31,6 +31,8 @@ pub(crate) trait AppRender {
     fn render_guide(&self, f: &mut Frame, area: Rect);
     fn render_list(&mut self, f: &mut Frame, area: Rect);
     fn render_workflow(&self, f: &mut Frame, area: Rect);
+    fn render_todoist_sync_action(&self, f: &mut Frame, area: Rect);
+    fn render_todoist_sync_status(&self, f: &mut Frame, area: Rect);
     fn workflow_lines(&self) -> Vec<Line<'static>>;
     fn render_workflow_side(&self, f: &mut Frame, area: Rect);
     fn workflow_side_lines(&self) -> Vec<Line<'static>>;
@@ -433,6 +435,10 @@ impl<'a> AppRender for App<'a> {
     }
 
     fn render_list(&mut self, f: &mut ratatui::Frame, area: Rect) {
+        if self.sidebar_sync_selected {
+            self.render_todoist_sync_action(f, area);
+            return;
+        }
         if self.view == View::Workflow {
             self.render_workflow(f, area);
             return;
@@ -567,6 +573,167 @@ impl<'a> AppRender for App<'a> {
                 .block(block)
                 .wrap(ratatui::widgets::Wrap { trim: false })
                 .scroll((scroll as u16, 0)),
+            area,
+        );
+    }
+
+    /// Center pane follows the selected virtual sidebar action so focus is visible
+    /// across the whole three-pane layout.
+    fn render_todoist_sync_action(&self, f: &mut ratatui::Frame, area: Rect) {
+        let border_color = if self.pane == Pane::Center {
+            self.theme.accent
+        } else {
+            self.theme.text_dim
+        };
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_set(border::ROUNDED)
+            .padding(ratatui::widgets::Padding::horizontal(1))
+            .border_style(Style::default().fg(border_color))
+            .title(tr!(
+                self.lang,
+                " Todoist 手动同步 ",
+                " Manual Todoist Sync "
+            ));
+        let Some(config) = &self.todoist_panel.config else {
+            f.render_widget(Paragraph::new("Todoist").block(block), area);
+            return;
+        };
+        let dim = Style::default().fg(self.theme.text_dim);
+        let lines = vec![
+            Line::from(Span::styled(
+                tr!(
+                    self.lang,
+                    "同步此 Horae 配置的 Todoist 项目。",
+                    "Sync the Todoist project linked to this Horae profile."
+                ),
+                Style::default()
+                    .fg(self.theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            )),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled(tr!(self.lang, "项目 ID：", "Project ID: "), dim),
+                Span::raw(config.project_id.clone()),
+            ]),
+            Line::from(vec![
+                Span::styled(tr!(self.lang, "Token：", "Token: "), dim),
+                Span::styled(
+                    format!(
+                        "{} ({})",
+                        config.token_env,
+                        if self.todoist_panel.token_available {
+                            tr!(self.lang, "可用", "available")
+                        } else {
+                            tr!(self.lang, "未设置", "missing")
+                        }
+                    ),
+                    Style::default().fg(if self.todoist_panel.token_available {
+                        self.theme.text_success
+                    } else {
+                        self.theme.text_urgent
+                    }),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled(tr!(self.lang, "自动同步：", "Auto-sync: "), dim),
+                Span::raw(if config.auto_sync_interval_mins == 0 {
+                    tr!(self.lang, "关闭", "off").to_string()
+                } else {
+                    tr!(
+                        self.lang,
+                        "每 {} 分钟",
+                        "every {} minutes",
+                        config.auto_sync_interval_mins
+                    )
+                }),
+            ]),
+            Line::from(""),
+            Line::from(Span::styled(
+                tr!(
+                    self.lang,
+                    "按 Enter / → 或 y 立即同步；按 ↑ 返回。",
+                    "Press Enter / → or y to sync; press ↑ to return."
+                ),
+                Style::default()
+                    .fg(self.theme.hl_fg)
+                    .add_modifier(Modifier::BOLD),
+            )),
+        ];
+        f.render_widget(
+            Paragraph::new(lines)
+                .wrap(ratatui::widgets::Wrap { trim: false })
+                .block(block),
+            area,
+        );
+    }
+
+    /// Right pane shows sync status while the virtual Todoist sidebar action is selected.
+    fn render_todoist_sync_status(&self, f: &mut ratatui::Frame, area: Rect) {
+        let border_color = if self.pane == Pane::Right {
+            self.theme.accent
+        } else {
+            self.theme.text_dim
+        };
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_set(border::ROUNDED)
+            .padding(ratatui::widgets::Padding::horizontal(1))
+            .border_style(Style::default().fg(border_color))
+            .title(tr!(
+                self.lang,
+                " Todoist 同步状态 ",
+                " Todoist Sync Status "
+            ));
+        let dim = Style::default().fg(self.theme.text_dim);
+        let status = self.todoist_panel.status.as_ref();
+        let last_sync = status
+            .filter(|s| s.last_sync_at > 0)
+            .map(|s| horae_core::time::format_local(Some(s.last_sync_at)))
+            .unwrap_or_else(|| tr!(self.lang, "尚未同步", "Never synced").to_string());
+        let mut lines = vec![
+            Line::from(vec![
+                Span::styled(tr!(self.lang, "最近同步：", "Last sync: "), dim),
+                Span::raw(last_sync),
+            ]),
+            Line::from(vec![
+                Span::styled(tr!(self.lang, "未解决冲突：", "Open conflicts: "), dim),
+                Span::styled(
+                    self.todoist_panel.conflicts.len().to_string(),
+                    Style::default().fg(if self.todoist_panel.conflicts.is_empty() {
+                        self.theme.text_success
+                    } else {
+                        self.theme.text_urgent
+                    }),
+                ),
+            ]),
+        ];
+        if self.todoist_panel.auto_sync_rx.is_some() {
+            lines.push(Line::from(Span::styled(
+                tr!(self.lang, "正在同步…", "Syncing…"),
+                Style::default().fg(self.theme.accent),
+            )));
+        } else if let Some(status) = status {
+            if let Some(error) = &status.last_error {
+                lines.push(Line::from(vec![
+                    Span::styled(tr!(self.lang, "上次错误：", "Last error: "), dim),
+                    Span::styled(error.clone(), Style::default().fg(self.theme.text_urgent)),
+                ]));
+            } else if status.last_sync_at > 0 {
+                lines.push(Line::from(Span::styled(
+                    tr!(
+                        self.lang,
+                        "最近一次同步已完成。",
+                        "The most recent sync completed successfully."
+                    ),
+                    Style::default().fg(self.theme.text_success),
+                )));
+            }
+        }
+        f.render_widget(
+            Paragraph::new(lines)
+                .wrap(ratatui::widgets::Wrap { trim: false })
+                .block(block),
             area,
         );
     }
@@ -988,6 +1155,10 @@ impl<'a> AppRender for App<'a> {
     }
 
     fn render_detail(&mut self, f: &mut ratatui::Frame, area: ratatui::layout::Rect) {
+        if self.sidebar_sync_selected {
+            self.render_todoist_sync_status(f, area);
+            return;
+        }
         if self.view == View::Workflow {
             self.render_workflow_side(f, area);
             return;
@@ -1085,6 +1256,25 @@ impl<'a> AppRender for App<'a> {
                         Style::default().fg(self.theme.text_dim),
                     ),
                     Span::styled(last_sync, Style::default().fg(self.theme.fg)),
+                ]));
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        tr!(self.lang, "• 自动同步: ", "• Auto-sync: "),
+                        Style::default().fg(self.theme.text_dim),
+                    ),
+                    Span::styled(
+                        if todoist.auto_sync_interval_mins == 0 {
+                            tr!(self.lang, "关闭", "off").to_string()
+                        } else {
+                            tr!(
+                                self.lang,
+                                "每 {} 分钟（Horae 运行时）",
+                                "every {} min (while Horae is open)",
+                                todoist.auto_sync_interval_mins
+                            )
+                        },
+                        Style::default().fg(self.theme.fg),
+                    ),
                 ]));
                 if let Some(status) = status {
                     if status.last_sync_at > 0 {

@@ -5,6 +5,7 @@ use horae_core::db::migrate;
 use horae_core::repo::tasks::ListFilter;
 use horae_core::repo::tasks::{self, CaptureInput};
 use ratatui::backend::TestBackend;
+use ratatui::style::Modifier;
 use std::io::Write;
 
 fn key(c: char) -> KeyEvent {
@@ -315,6 +316,126 @@ fn drive_tui() {
     app.handle_key(key('R')).unwrap(); // Finish
     assert!(!app.is_reviewing);
     assert_eq!(app.view, View::Next);
+}
+
+#[test]
+fn left_sidebar_shows_manual_todoist_sync_action_when_configured() {
+    horae_core::repo::state::set_test_override();
+    let mut conn = Connection::open(":memory:").unwrap();
+    migrate::run(&mut conn).unwrap();
+    let mut app = app_normal(&conn);
+    app.todoist_panel.config = Some(horae_core::config::TodoistConfig {
+        project_id: "project".to_string(),
+        token_env: "TODOIST_API_TOKEN".to_string(),
+        delete_remote_on_archive: false,
+        prefer_remote_on_conflict: false,
+        prefer_newer_on_conflict: false,
+        auto_sync_interval_mins: 0,
+    });
+
+    let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();
+    term.draw(|frame| app.render(frame)).unwrap();
+    let rendered = norm(&snap(&term));
+
+    assert!(
+        rendered.contains("Todoist同步"),
+        "侧栏应显示 Todoist 同步按钮：{rendered}"
+    );
+    assert!(rendered.contains("y"), "侧栏应显示手动同步快捷键");
+}
+
+#[test]
+fn todoist_sync_shortcut_works_outside_settings_view() {
+    horae_core::repo::state::set_test_override();
+    let mut conn = Connection::open(":memory:").unwrap();
+    migrate::run(&mut conn).unwrap();
+    let mut app = app_normal(&conn);
+    app.todoist_panel.config = Some(horae_core::config::TodoistConfig {
+        project_id: "project".to_string(),
+        token_env: "HORAE_TEST_TODOIST_TOKEN_UNSET".to_string(),
+        delete_remote_on_archive: false,
+        prefer_remote_on_conflict: false,
+        prefer_newer_on_conflict: false,
+        auto_sync_interval_mins: 0,
+    });
+
+    app.handle_key(key('y')).unwrap();
+
+    assert!(app.view != View::Settings);
+    assert!(app
+        .status_message
+        .contains("HORAE_TEST_TODOIST_TOKEN_UNSET"));
+}
+
+#[test]
+fn sidebar_todoist_sync_is_selectable_and_activates_with_enter() {
+    horae_core::repo::state::set_test_override();
+    let mut conn = Connection::open(":memory:").unwrap();
+    migrate::run(&mut conn).unwrap();
+    let mut app = app_normal(&conn);
+    app.todoist_panel.config = Some(horae_core::config::TodoistConfig {
+        project_id: "project".to_string(),
+        token_env: "HORAE_TEST_TODOIST_TOKEN_UNSET".to_string(),
+        delete_remote_on_archive: false,
+        prefer_remote_on_conflict: false,
+        prefer_newer_on_conflict: false,
+        auto_sync_interval_mins: 0,
+    });
+    app.set_view(View::Workflow);
+    app.pane = Pane::Left;
+
+    app.handle_key(kc(KeyCode::Down)).unwrap();
+    assert!(app.sidebar_sync_selected, "Down 应选中侧栏同步操作");
+
+    let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();
+    term.draw(|frame| app.render(frame)).unwrap();
+    let buf = term.backend().buffer();
+    let rendered = norm(&snap(&term));
+    assert!(rendered.contains("Todoist手动同步"));
+    assert!(rendered.contains("Todoist同步状态"));
+    assert!(rendered.contains("按Enter/→或y立即同步"));
+    let mut workflow_reversed = 0;
+    let mut sync_reversed = 0;
+    for y in 0..buf.area().height {
+        let row = (0..buf.area().width)
+            .map(|x| buf[(x, y)].symbol())
+            .collect::<Vec<_>>()
+            .join("");
+        let compact = norm(&row);
+        let reversed = (0..buf.area().width)
+            .filter(|x| {
+                buf[(*x, y)]
+                    .style()
+                    .add_modifier
+                    .contains(Modifier::REVERSED)
+            })
+            .count();
+        if compact.contains("GTD工作流") {
+            workflow_reversed = reversed;
+        }
+        if compact.contains("Todoist同步") {
+            sync_reversed = reversed;
+        }
+    }
+    assert_eq!(workflow_reversed, 0, "同步操作选中时 Workflow 不应同时高亮");
+    assert!(sync_reversed > 0, "同步操作选中时该行应高亮");
+
+    app.handle_key(kc(KeyCode::Enter)).unwrap();
+    assert!(app.sidebar_sync_selected, "执行后应保留同步操作选中状态");
+    assert!(app
+        .status_message
+        .contains("HORAE_TEST_TODOIST_TOKEN_UNSET"));
+
+    app.status_message.clear();
+    app.handle_key(kc(KeyCode::Right)).unwrap();
+    assert_eq!(app.pane, Pane::Left, "Right 执行同步时不应切换到中栏");
+    assert!(app
+        .status_message
+        .contains("HORAE_TEST_TODOIST_TOKEN_UNSET"));
+
+    app.handle_key(kc(KeyCode::Up)).unwrap();
+    assert!(!app.sidebar_sync_selected, "Up 应返回 Workflow 视图");
+    assert_eq!(app.view, View::Workflow);
 }
 
 #[test]
@@ -7002,7 +7123,7 @@ fn test_timeline_time_span_rendering() {
 }
 
 #[test]
-fn test_todoist_config_popup_toggles_the_two_optional_policies() {
+fn test_todoist_config_popup_toggles_policies_and_auto_sync_interval() {
     horae_core::repo::state::set_test_override();
     let mut conn = Connection::open(":memory:").unwrap();
     migrate::run(&mut conn).unwrap();
@@ -7018,10 +7139,12 @@ fn test_todoist_config_popup_toggles_the_two_optional_policies() {
         Some(crate::tui::app::Popup::TodoistConfig {
             delete_remote_on_archive,
             prefer_remote_on_conflict,
+            auto_sync_interval_mins,
             ..
         }) => {
             assert!(!*delete_remote_on_archive, "默认不删除远端任务");
             assert!(!*prefer_remote_on_conflict, "默认不以 Todoist 为准");
+            assert_eq!(*auto_sync_interval_mins, 0, "默认关闭自动同步");
         }
         other => panic!("应打开 Todoist 配置弹层，实际: {other:?}"),
     }
@@ -7055,7 +7178,18 @@ fn test_todoist_config_popup_toggles_the_two_optional_policies() {
         other => panic!("应仍打开 Todoist 配置弹层，实际: {other:?}"),
     }
 
-    // 4. 项目 ID 可留空，但没有 Token 时无法查询 Inbox。
+    // 4. 自动同步间隔从关闭循环到五分钟。
+    app.handle_key(kc(KeyCode::Tab)).unwrap();
+    app.handle_key(kc(KeyCode::Char(' '))).unwrap();
+    match &app.popup {
+        Some(crate::tui::app::Popup::TodoistConfig {
+            auto_sync_interval_mins,
+            ..
+        }) => assert_eq!(*auto_sync_interval_mins, 5),
+        other => panic!("应仍打开 Todoist 配置弹层，实际: {other:?}"),
+    }
+
+    // 5. 项目 ID 可留空，但没有 Token 时无法查询 Inbox。
     app.handle_key(kc(KeyCode::Enter)).unwrap();
     match &app.popup {
         Some(crate::tui::app::Popup::TodoistConfig { error, .. }) => {

@@ -334,9 +334,9 @@ curl -fsS https://api.todoist.com/api/v1/projects \
   jq -r '.results[] | "\(.name)\t\(.id)"'
 ```
 
-每次执行 `horae todoist sync` 只同步一轮；Horae 不会在后台定时轮询。手机端完成任务后，需在终端再次运行该命令，或在 TUI 设置页按 `y`。
+配置好 Todoist 后，左侧栏会显示 `[y] 手动同步 Todoist`；焦点在左侧栏时可用上下键选中它，再按 `Enter` 或 `→` 同步。选中时中间栏显示同步配置与操作提示，右侧栏显示最近同步状态和冲突数。在任意普通视图也可按 `y` 立即同步并刷新列表。也可在 Todoist 配置弹层设置自动同步间隔（关闭、5、10、15 或 30 分钟）；自动同步仅在 Horae TUI 运行时执行，应用关闭时不会轮询。存在未解决冲突时会暂停自动同步，处理完冲突后继续。
 
-指定项目中已有的任务会导入 Horae。要把 Horae 中的任务推送到 Todoist，给它添加 `todoist` 标签（快速录入可写 `@todoist`）。关联任务同步标题、备注、截止时间、优先级、标签和完成状态；Todoist 删除任务会归档 Horae 任务。Horae 归档任务会保留 Todoist 侧任务，命令会报告仍在 Todoist 中活动的已归档关联任务。这是为了避免删除 Todoist 父任务时连带删除其子任务。两端同时修改同一任务时会报告冲突，不会自动覆盖。Todoist 任务移出指定项目后会暂停同步但保留关联；移回后可继续同步，避免重复导入。
+指定项目中已有的任务会导入 Horae。要把 Horae 中的任务推送到 Todoist，给它添加 `todoist` 标签（快速录入可写 `@todoist`）。关联任务同步标题、备注、截止时间、优先级、标签和完成状态；Todoist 删除任务会归档 Horae 任务。Horae 归档任务会保留 Todoist 侧任务，命令会报告仍在 Todoist 中活动的已归档关联任务。这是为了避免删除 Todoist 父任务时连带删除其子任务。默认情况下，两端同时修改同一任务时会报告冲突，等待人工裁决。Todoist 任务移出指定项目后会暂停同步但保留关联；移回后可继续同步，避免重复导入。
 
 同步范围是配置的单个 Todoist 项目：该项目中的任务会导入 Horae；Horae 中带 `@todoist` 的任务会推送到该项目。不会自动扫描 Todoist 其他项目中带 `todoist` 标签的任务。桌面快捷键启动 Horae 时，Token 也必须能被桌面会话读取；Omarchy 用户可使用 horae-omarchy 提供的 `horae-todoist-env` 配置启动环境。
 
@@ -347,7 +347,7 @@ curl -fsS https://api.todoist.com/api/v1/projects \
 `--side todoist`（采用远端版本）裁决冲突；裁决后冲突不再阻塞下一次同步。设置页（`M`）
 提供同样的入口：`o` 配置、`y` 同步、`c` 查看并处理冲突。
 
-`configure` 还有两个可选开关（默认关闭），用来在两种同步语义之间选择：
+`configure` 支持以下可选开关：
 
 - `--delete-remote-on-archive`：**在 Horae 归档任务时，同时删除关联的 Todoist 任务**。
   默认关闭——关闭时归档只影响本地，Todoist 任务保持不变，命令会报告仍活跃的已归档关联
@@ -355,8 +355,9 @@ curl -fsS https://api.todoist.com/api/v1/projects \
 - `--prefer-remote-on-conflict`：**两端同时修改同一任务时，以 Todoist 为准**。默认关闭——
   关闭时同步会暂停并报告冲突，等你手动裁决；开启后直接采用 Todoist 的版本覆盖本地，
   不再产生待处理冲突。
+- `--prefer-newer-on-conflict`：两端都有有效的更新时间且相差至少 5 秒时采用较新版本。时间缺失、差距不足 5 秒或涉及远端删除时仍需手动处理。默认使用手动裁决，与 `--prefer-remote-on-conflict` 互斥。
 
-设置页的 Todoist 配置弹层里用 `Tab` 切换到这两项，按 `空格` 开关。
+在 TUI 按 `M` 打开设置，再按 `o`。用 `Tab` 选中「冲突策略」，从「手动选择」开始按两次空格即可切到「较新版本优先」。按 `Enter` 移到最后一项并保存，再按 `y` 重新判断已有冲突。仍需裁决的任务可在设置页按 `c` 查看，列表会显示两端已知的更新时间。
 
 ---
 

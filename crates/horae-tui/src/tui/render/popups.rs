@@ -259,8 +259,10 @@ impl<'a> App<'a> {
                 error,
                 delete_remote_on_archive,
                 prefer_remote_on_conflict,
+                prefer_newer_on_conflict,
+                auto_sync_interval_mins,
             } => {
-                let area = self.centered_rect(68, 19, size);
+                let area = self.centered_rect(68, 21, size);
                 f.render_widget(ratatui::widgets::Clear, area);
                 let block = Block::default()
                     .title(tr!(
@@ -331,27 +333,48 @@ impl<'a> App<'a> {
                     ]),
                     Line::from(vec![
                         Span::styled(
-                            tr!(
-                                self.lang,
-                                "冲突时以 Todoist 为准：",
-                                "Prefer Todoist on conflict: "
-                            ),
+                            tr!(self.lang, "冲突策略：", "Conflict policy: "),
                             Style::default().fg(self.theme.text_dim),
                         ),
                         Span::styled(
-                            if *prefer_remote_on_conflict {
-                                tr!(self.lang, "开", "on")
+                            if *prefer_newer_on_conflict {
+                                tr!(
+                                    self.lang,
+                                    "较新版本优先（至少 5 秒）",
+                                    "Prefer newer (at least 5 seconds)"
+                                )
+                            } else if *prefer_remote_on_conflict {
+                                tr!(self.lang, "Todoist 优先", "Prefer Todoist")
                             } else {
-                                tr!(self.lang, "关", "off")
+                                tr!(self.lang, "手动选择", "Manual review")
                             },
                             field_style(*focus == 3),
+                        ),
+                    ]),
+                    Line::from(vec![
+                        Span::styled(
+                            tr!(self.lang, "自动同步间隔：", "Auto-sync interval: "),
+                            Style::default().fg(self.theme.text_dim),
+                        ),
+                        Span::styled(
+                            if *auto_sync_interval_mins == 0 {
+                                tr!(self.lang, "关闭", "off").to_string()
+                            } else {
+                                tr!(
+                                    self.lang,
+                                    "每 {} 分钟（Horae 运行时）",
+                                    "every {} min (while Horae is open)",
+                                    auto_sync_interval_mins
+                                )
+                            },
+                            field_style(*focus == 4),
                         ),
                     ]),
                     Line::from(""),
                     Line::from(tr!(
                         self.lang,
-                        "先在 shell 中设置 Token 环境变量，再按 y 执行同步。",
-                        "Set the token in your shell, then press y in Settings to sync."
+                        "自动同步只在 Horae 运行时执行；冲突未解决时会暂停。",
+                        "Auto-sync runs while Horae is open and pauses on unresolved conflicts."
                     )),
                 ];
                 if let Some(error) = error {
@@ -364,8 +387,8 @@ impl<'a> App<'a> {
                 lines.push(Line::from(Span::styled(
                     tr!(
                         self.lang,
-                        "[Tab] 切换字段  [空格] 切换开关  [Enter] 下一项/保存  [Esc] 取消",
-                        "[Tab] Switch field  [Space] Toggle  [Enter] Next/Save  [Esc] Cancel"
+                        "[Tab] 切换  [空格] 开关/间隔(关/5/10/15/30分)  [Enter] 下一项/保存",
+                        "[Tab] Move  [Space] Toggle/cycle (off/5/10/15/30m)  [Enter] Next/Save"
                     ),
                     Style::default().fg(self.theme.text_dim),
                 )));
@@ -424,6 +447,16 @@ impl<'a> App<'a> {
                                 conflict.local_title.clone(),
                                 Style::default().fg(self.theme.fg),
                             ),
+                            Span::styled(
+                                format!(
+                                    " · {}",
+                                    horae_core::time::format_local_seconds(
+                                        (conflict.local_updated_at > 0)
+                                            .then_some(conflict.local_updated_at)
+                                    )
+                                ),
+                                Style::default().fg(self.theme.text_dim),
+                            ),
                         ]));
                         lines.push(Line::from(vec![
                             Span::styled(
@@ -438,6 +471,21 @@ impl<'a> App<'a> {
                                     conflict.remote_title.clone()
                                 },
                                 Style::default().fg(self.theme.text_success),
+                            ),
+                            Span::styled(
+                                format!(
+                                    " · {}",
+                                    conflict
+                                        .remote_updated_at
+                                        .map(|at| horae_core::time::format_local_seconds(Some(at)))
+                                        .unwrap_or_else(|| tr!(
+                                            self.lang,
+                                            "更新时间未知",
+                                            "Update time unknown"
+                                        )
+                                        .to_string())
+                                ),
+                                Style::default().fg(self.theme.text_dim),
                             ),
                         ]));
                         lines.push(Line::from(""));

@@ -183,6 +183,8 @@ pub(crate) enum Popup {
         error: Option<String>,
         delete_remote_on_archive: bool,
         prefer_remote_on_conflict: bool,
+        prefer_newer_on_conflict: bool,
+        auto_sync_interval_mins: u64,
     },
     TodoistConflicts {
         selected: usize,
@@ -389,6 +391,8 @@ pub(crate) struct App<'a> {
     /// 当前会话使用的 profile 名（用于设置页标记与显示）。
     pub(crate) profile_name: String,
     pub(crate) todoist_panel: todoist::TodoistPanel,
+    /// 左侧栏中的虚拟 Todoist 同步操作是否被选中。
+    pub(crate) sidebar_sync_selected: bool,
     /// 设置页待删除的 profile 名。
     pub(crate) pending_profile_delete: Option<String>,
     /// 检查单管理（ChecklistFocus）模式下的光标位置（指向当前任务的某一项）。
@@ -577,6 +581,7 @@ impl<'a> App<'a> {
             icon_style,
             profile_name: String::new(),
             todoist_panel: todoist::TodoistPanel::default(),
+            sidebar_sync_selected: false,
             pending_profile_delete: None,
             checklist_cursor: None,
             start_in_capture,
@@ -842,6 +847,7 @@ impl<'a> App<'a> {
     }
 
     pub(crate) fn set_view(&mut self, v: View) {
+        self.sidebar_sync_selected = false;
         self.view = v;
         self.selected = 0;
         self.workflow_scroll = 0;
@@ -955,8 +961,20 @@ impl<'a> App<'a> {
             views.push(View::Settings);
         }
         views.push(View::Workflow);
-        let idx = views.iter().position(|v| *v == self.view).unwrap_or(0) as isize;
-        let next_idx = (idx + delta).rem_euclid(views.len() as isize);
-        self.set_view(views[next_idx as usize]);
+        let has_sync_action = self.todoist_panel.config.is_some();
+        let sync_idx = views.len();
+        let total = views.len() + usize::from(has_sync_action);
+        let idx = if self.sidebar_sync_selected && has_sync_action {
+            sync_idx
+        } else {
+            views.iter().position(|v| *v == self.view).unwrap_or(0)
+        } as isize;
+        let next_idx = (idx + delta).rem_euclid(total as isize) as usize;
+        if has_sync_action && next_idx == sync_idx {
+            self.sidebar_sync_selected = true;
+        } else {
+            self.sidebar_sync_selected = false;
+            self.set_view(views[next_idx]);
+        }
     }
 }

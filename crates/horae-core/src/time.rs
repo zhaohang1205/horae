@@ -84,13 +84,18 @@ pub fn parse_date_search(s: &str) -> Result<(i64, i64)> {
 /// Format a UTC-ms timestamp for display in the user's local timezone.
 /// `None` renders as "-".
 pub fn format_local(ms: Option<i64>) -> String {
+    format_local_with(ms, "%Y-%m-%d %H:%M")
+}
+
+pub fn format_local_seconds(ms: Option<i64>) -> String {
+    format_local_with(ms, "%Y-%m-%d %H:%M:%S")
+}
+
+fn format_local_with(ms: Option<i64>, format: &str) -> String {
     match ms {
         None => "-".to_string(),
         Some(ms) => match Utc.timestamp_millis_opt(ms).single() {
-            Some(dt) => dt
-                .with_timezone(&Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string(),
+            Some(dt) => dt.with_timezone(&Local).format(format).to_string(),
             None => ms.to_string(),
         },
     }

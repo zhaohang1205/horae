@@ -47,6 +47,12 @@ pub struct TodoistConfig {
     /// Todoist instead of stopping the sync for manual review.
     #[serde(default)]
     pub prefer_remote_on_conflict: bool,
+    /// Resolve conflicts using task modification timestamps when they are comparable.
+    #[serde(default)]
+    pub prefer_newer_on_conflict: bool,
+    /// Automatic sync interval while the Horae TUI is running; 0 disables it.
+    #[serde(default)]
+    pub auto_sync_interval_mins: u64,
 }
 
 fn default_todoist_token_env() -> String {
@@ -519,6 +525,7 @@ mod todoist_config_tests {
             !todoist.prefer_remote_on_conflict,
             "旧配置应默认不以 Todoist 为准"
         );
+        assert_eq!(todoist.auto_sync_interval_mins, 0, "旧配置默认关闭自动同步");
     }
 
     /// 显式写出两个开关时必须按值加载。
@@ -533,7 +540,8 @@ mod todoist_config_tests {
                         "project_id": "1234",
                         "token_env": "TODOIST_API_TOKEN",
                         "delete_remote_on_archive": true,
-                        "prefer_remote_on_conflict": true
+                        "prefer_remote_on_conflict": true,
+                        "auto_sync_interval_mins": 5
                     }
                 }
             }
@@ -542,5 +550,6 @@ mod todoist_config_tests {
         let todoist = cfg.profile("default").unwrap().todoist.clone().unwrap();
         assert!(todoist.delete_remote_on_archive);
         assert!(todoist.prefer_remote_on_conflict);
+        assert_eq!(todoist.auto_sync_interval_mins, 5);
     }
 }

@@ -231,6 +231,8 @@ pub struct SyncConflict {
     pub local_title: String,
     pub remote_title: String,
     pub remote_deleted: bool,
+    pub local_updated_at: i64,
+    pub remote_updated_at: Option<i64>,
     pub detected_at: i64,
     pub resolution: Option<String>,
 }
@@ -262,6 +264,8 @@ struct RemoteTask {
     labels: Vec<String>,
     #[serde(default)]
     completed_at: Option<String>,
+    #[serde(default)]
+    updated_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -300,6 +304,7 @@ fn sync_pass(conn: &Connection, config: &TodoistConfig, token: &str) -> Result<S
         bail!("Todoist project id is empty");
     }
 
+    let policy = ConflictPolicy::from(config);
     let mut stats = SyncStats::default();
     let mut cursor = load_cursor(conn)?.unwrap_or_else(|| "*".to_string());
 
@@ -308,13 +313,10 @@ fn sync_pass(conn: &Connection, config: &TodoistConfig, token: &str) -> Result<S
     if !existing.is_empty() {
         let response = request(token, &cursor, &existing)?;
         acknowledge_pending(conn, &existing, &response)?;
-        process_remote_items(
-            conn,
-            &response,
-            &config.project_id,
-            &mut stats,
-            config.prefer_remote_on_conflict,
-        )?;
+        process_remote_items(conn, &response, &config.project_id, &mut stats, policy)?;
+        if !stats.conflicts.is_empty() {
+            bail!("Todoist task(s) changed on both sides: {}. The incoming cursor was not saved; resolve each edit on one side and retry.", stats.conflicts.join(", "));
+        }
         cursor = response_cursor(&response)?;
         save_cursor(conn, &cursor)?;
         stats.pushed += existing
@@ -346,20 +348,14 @@ fn sync_pass(conn: &Connection, config: &TodoistConfig, token: &str) -> Result<S
             continue;
         }
         item.checked = true;
-        match apply_remote(conn, &item, config.prefer_remote_on_conflict)? {
+        match apply_remote(conn, &item, policy)? {
             ApplyResult::Imported => stats.imported += 1,
             ApplyResult::Updated => stats.updated += 1,
             ApplyResult::Unchanged => {}
             ApplyResult::Conflict => stats.conflicts.push(item.id),
         }
     }
-    process_remote_items(
-        conn,
-        &response,
-        &config.project_id,
-        &mut stats,
-        config.prefer_remote_on_conflict,
-    )?;
+    process_remote_items(conn, &response, &config.project_id, &mut stats, policy)?;
     if !stats.conflicts.is_empty() {
         bail!("Todoist task(s) changed on both sides: {}. No sync cursor was advanced; resolve each edit on one side and retry.", stats.conflicts.join(", "));
     }
@@ -382,13 +378,7 @@ fn sync_pass(conn: &Connection, config: &TodoistConfig, token: &str) -> Result<S
     if !pending.is_empty() {
         let response = request(token, &cursor, &pending)?;
         acknowledge_pending(conn, &pending, &response)?;
-        process_remote_items(
-            conn,
-            &response,
-            &config.project_id,
-            &mut stats,
-            config.prefer_remote_on_conflict,
-        )?;
+        process_remote_items(conn, &response, &config.project_id, &mut stats, policy)?;
         if !stats.conflicts.is_empty() {
             bail!("Todoist task(s) changed on both sides: {}. The incoming cursor was not saved; resolve each edit on one side and retry.", stats.conflicts.join(", "));
         }
@@ -445,7 +435,7 @@ pub fn sync_status(conn: &Connection) -> Result<Option<SyncStatus>> {
 
 pub fn sync_conflicts(conn: &Connection) -> Result<Vec<SyncConflict>> {
     let mut stmt = conn.prepare(
-        "SELECT c.todoist_id,c.task_id,t.title,c.remote_json,c.detected_at,c.resolution FROM todoist_conflicts c JOIN tasks t ON t.id=c.task_id WHERE c.resolution IS NULL ORDER BY c.detected_at,c.todoist_id",
+        "SELECT c.todoist_id,c.task_id,t.title,c.remote_json,c.detected_at,c.resolution,MAX(t.updated_at,COALESCE((SELECT MAX(e.at) FROM task_events e WHERE e.task_id=t.id AND e.event_type IN ('tag_added','tag_removed')),0)) FROM todoist_conflicts c JOIN tasks t ON t.id=c.task_id WHERE c.resolution IS NULL ORDER BY c.detected_at,c.todoist_id",
     )?;
     let rows = stmt.query_map([], |row| {
         let remote_json: String = row.get(3)?;
@@ -460,6 +450,8 @@ pub fn sync_conflicts(conn: &Connection) -> Result<Vec<SyncConflict>> {
             todoist_id: row.get(0)?,
             task_id: row.get(1)?,
             local_title: row.get(2)?,
+            local_updated_at: row.get(6)?,
+            remote_updated_at: remote_modified_at(&remote).filter(|_| !remote.is_deleted),
             remote_title: remote.content,
             remote_deleted: remote.is_deleted,
             detected_at: row.get(4)?,
@@ -501,7 +493,7 @@ fn process_remote_items(
     response: &Value,
     project_id: &str,
     stats: &mut SyncStats,
-    prefer_remote: bool,
+    policy: ConflictPolicy,
 ) -> Result<()> {
     for value in response["items"].as_array().cloned().unwrap_or_default() {
         let mut remote: RemoteTask = match serde_json::from_value(value) {
@@ -514,10 +506,7 @@ fn process_remote_items(
         }
         if remote.project_id != project_id {
             if remote.is_deleted {
-                if matches!(
-                    apply_remote(conn, &remote, prefer_remote)?,
-                    ApplyResult::Conflict
-                ) {
+                if matches!(apply_remote(conn, &remote, policy)?, ApplyResult::Conflict) {
                     stats.conflicts.push(remote.id.clone());
                 }
             } else {
@@ -529,7 +518,7 @@ fn process_remote_items(
             stats.recurring_skipped += 1;
             continue;
         }
-        match apply_remote(conn, &remote, prefer_remote)? {
+        match apply_remote(conn, &remote, policy)? {
             ApplyResult::Imported => stats.imported += 1,
             ApplyResult::Updated => stats.updated += 1,
             ApplyResult::Unchanged => {}
@@ -616,15 +605,73 @@ fn fetch_completed(token: &str, project_id: &str, previous_ms: i64) -> Result<Co
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConflictPolicy {
+    Manual,
+    Todoist,
+    Newer,
+}
+
+impl From<&TodoistConfig> for ConflictPolicy {
+    fn from(config: &TodoistConfig) -> Self {
+        if config.prefer_newer_on_conflict {
+            Self::Newer
+        } else if config.prefer_remote_on_conflict {
+            Self::Todoist
+        } else {
+            Self::Manual
+        }
+    }
+}
+
+fn local_modified_at(conn: &Connection, task: &Task) -> Result<i64> {
+    use crate::model::event::{EV_TAG_ADDED, EV_TAG_REMOVED};
+    let tag_edit: Option<i64> = conn.query_row(
+        "SELECT MAX(at) FROM task_events WHERE task_id=?1 AND event_type IN (?2,?3)",
+        params![task.id, EV_TAG_ADDED, EV_TAG_REMOVED],
+        |row| row.get(0),
+    )?;
+    Ok(task.updated_at.max(tag_edit.unwrap_or_default()))
+}
+
+fn remote_modified_at(task: &RemoteTask) -> Option<i64> {
+    let parse = |time: &str| {
+        chrono::DateTime::parse_from_rfc3339(time)
+            .ok()
+            .map(|t| t.timestamp_millis())
+    };
+    let updated = parse(task.updated_at.as_deref()?)?;
+    let completed = task.completed_at.as_deref().and_then(parse);
+    Some(updated.max(completed.unwrap_or(updated)))
+}
+
+fn newer_version(local: i64, remote: Option<i64>) -> Option<ConflictResolution> {
+    const CLOCK_BUFFER_MS: u64 = 5_000;
+    let remote = remote?;
+    let latest_reasonable = crate::time::now_ms().saturating_add(CLOCK_BUFFER_MS as i64);
+    if local <= 0
+        || remote <= 0
+        || local.max(remote) > latest_reasonable
+        || local.abs_diff(remote) < CLOCK_BUFFER_MS
+    {
+        return None;
+    }
+    Some(if local > remote {
+        ConflictResolution::KeepHorae
+    } else {
+        ConflictResolution::KeepTodoist
+    })
+}
+
 fn apply_remote(
     conn: &Connection,
     remote: &RemoteTask,
-    prefer_remote: bool,
+    policy: ConflictPolicy,
 ) -> Result<ApplyResult> {
     if remote.is_deleted && remote.checked {
         let mut completed = remote.clone();
         completed.is_deleted = false;
-        return apply_remote(conn, &completed, prefer_remote);
+        return apply_remote(conn, &completed, policy);
     }
     if !remote.is_deleted && remote.content.trim().is_empty() {
         bail!(
@@ -664,7 +711,7 @@ fn apply_remote(
                     )?;
                     return Ok(ApplyResult::Unchanged);
                 }
-                if !prefer_remote {
+                if policy != ConflictPolicy::Todoist {
                     save_conflict(conn, &id, remote)?;
                     return Ok(ApplyResult::Conflict);
                 }
@@ -706,10 +753,23 @@ fn apply_remote(
             )
             .optional()?
             .flatten();
-        if resolution.as_deref() == Some("local") {
+        let resolution = match resolution.as_deref() {
+            Some("local") => Some(ConflictResolution::KeepHorae),
+            Some("remote") => Some(ConflictResolution::KeepTodoist),
+            _ if local_changed && remote_changed && current_local != remote_hash => match policy {
+                ConflictPolicy::Manual => None,
+                ConflictPolicy::Todoist => Some(ConflictResolution::KeepTodoist),
+                ConflictPolicy::Newer if task.archived_at.is_none() && task.rrule.is_none() => {
+                    newer_version(local_modified_at(conn, &task)?, remote_modified_at(remote))
+                }
+                ConflictPolicy::Newer => None,
+            },
+            _ => None,
+        };
+        if resolution == Some(ConflictResolution::KeepHorae) {
             conn.execute(
-                "UPDATE task_todoist_links SET remote_hash=?1,remote_deleted=0,last_synced_at=?2 WHERE task_id=?3",
-                params![remote_hash, crate::time::now_ms(), id],
+                "UPDATE task_todoist_links SET remote_hash=?1,remote_deleted=0,remote_checked=?2,out_of_scope=0,last_synced_at=?3 WHERE task_id=?4",
+                params![remote_hash, remote.checked, crate::time::now_ms(), id],
             )?;
             // The user chose to keep the Horae side, so the remote edit is
             // discarded. Drop the conflict record; the queued push below
@@ -720,7 +780,7 @@ fn apply_remote(
             )?;
             return Ok(ApplyResult::Unchanged);
         }
-        if resolution.as_deref() == Some("remote") {
+        if resolution == Some(ConflictResolution::KeepTodoist) {
             update_from_remote(conn, &id, remote)?;
             let updated = tasks::get(conn, &id)?;
             let tags = task_tags(conn, &id)?;
@@ -736,24 +796,8 @@ fn apply_remote(
             return Ok(ApplyResult::Updated);
         }
         if local_changed && remote_changed && current_local != remote_hash {
-            if !prefer_remote {
-                save_conflict(conn, &id, remote)?;
-                return Ok(ApplyResult::Conflict);
-            }
-            // The remote edit wins: overwrite the local task with the Todoist
-            // version and re-baseline the hashes so the next pass is quiet.
-            update_from_remote(conn, &id, remote)?;
-            let updated = tasks::get(conn, &id)?;
-            let tags = task_tags(conn, &id)?;
-            conn.execute(
-                "UPDATE task_todoist_links SET local_hash=?1,remote_hash=?2,remote_checked=?3,remote_deleted=0,out_of_scope=0,last_synced_at=?4 WHERE task_id=?5",
-                params![local_hash_for(&updated, &tags)?, remote_hash, remote.checked, crate::time::now_ms(), id],
-            )?;
-            conn.execute(
-                "DELETE FROM todoist_conflicts WHERE todoist_id=?1",
-                [&remote.id],
-            )?;
-            return Ok(ApplyResult::Updated);
+            save_conflict(conn, &id, remote)?;
+            return Ok(ApplyResult::Conflict);
         }
         if local_changed && !remote_changed {
             return Ok(ApplyResult::Unchanged);
@@ -1319,6 +1363,7 @@ mod tests {
             due: None,
             labels: Vec::new(),
             completed_at: None,
+            updated_at: None,
         }
     }
 
@@ -1373,7 +1418,12 @@ mod tests {
         )
         .unwrap();
 
-        let result = apply_remote(&conn, &remote("td-1", "proj", "Remote edit"), false).unwrap();
+        let result = apply_remote(
+            &conn,
+            &remote("td-1", "proj", "Remote edit"),
+            ConflictPolicy::Manual,
+        )
+        .unwrap();
         assert!(matches!(result, ApplyResult::Conflict));
 
         let conflicts = sync_conflicts(&conn).unwrap();
@@ -1382,6 +1432,41 @@ mod tests {
         assert_eq!(conflicts[0].local_title, "Local edit");
         assert_eq!(conflicts[0].remote_title, "Remote edit");
         assert!(conflicts[0].resolution.is_none());
+    }
+
+    #[test]
+    fn prefer_newer_only_resolves_conflicts_with_comparable_times() {
+        let local_time = 1_750_000_000_000;
+        for (remote_time, expected_title, conflict) in [
+            (Some(local_time + 5_000), "Remote edit", false),
+            (Some(local_time - 5_000), "Local edit", false),
+            (Some(local_time + 4_999), "Local edit", true),
+            (None, "Local edit", true),
+        ] {
+            let (_dir, conn) = crate::testutil::test_conn();
+            let id = linked_task(&conn, "td-1", "Original");
+            conn.execute(
+                "UPDATE tasks SET title='Local edit', updated_at=?1 WHERE id=?2",
+                params![local_time, id],
+            )
+            .unwrap();
+            let mut item = remote("td-1", "proj", "Remote edit");
+            item.updated_at = remote_time.map(|time| {
+                chrono::DateTime::<chrono::Utc>::from_timestamp_millis(time)
+                    .unwrap()
+                    .to_rfc3339()
+            });
+
+            apply_remote(&conn, &item, ConflictPolicy::Newer).unwrap();
+
+            assert_eq!(tasks::get(&conn, &id).unwrap().title, expected_title);
+            assert_eq!(sync_conflicts(&conn).unwrap().len(), usize::from(conflict));
+            queue_local_changes(&conn, "proj").unwrap();
+            assert_eq!(
+                !load_pending(&conn).unwrap().is_empty(),
+                expected_title == "Local edit"
+            );
+        }
     }
 
     #[test]
@@ -1398,12 +1483,22 @@ mod tests {
         )
         .unwrap();
 
-        apply_remote(&conn, &remote("td-1", "proj", "Remote edit"), false).unwrap();
+        apply_remote(
+            &conn,
+            &remote("td-1", "proj", "Remote edit"),
+            ConflictPolicy::Manual,
+        )
+        .unwrap();
         assert_eq!(sync_conflicts(&conn).unwrap().len(), 1);
 
         resolve_conflict(&conn, "td-1", ConflictResolution::KeepHorae).unwrap();
         // 冲突已按"保留 Horae"裁决；再次应用远端时不得重新判定为冲突。
-        let result = apply_remote(&conn, &remote("td-1", "proj", "Remote edit"), false).unwrap();
+        let result = apply_remote(
+            &conn,
+            &remote("td-1", "proj", "Remote edit"),
+            ConflictPolicy::Manual,
+        )
+        .unwrap();
         assert!(matches!(result, ApplyResult::Unchanged));
 
         // 裁决完成后冲突记录必须被清除，否则界面会一直显示待处理冲突。
@@ -1429,11 +1524,21 @@ mod tests {
         )
         .unwrap();
 
-        apply_remote(&conn, &remote("td-1", "proj", "Remote edit"), false).unwrap();
+        apply_remote(
+            &conn,
+            &remote("td-1", "proj", "Remote edit"),
+            ConflictPolicy::Manual,
+        )
+        .unwrap();
         assert_eq!(sync_conflicts(&conn).unwrap().len(), 1);
 
         resolve_conflict(&conn, "td-1", ConflictResolution::KeepTodoist).unwrap();
-        let result = apply_remote(&conn, &remote("td-1", "proj", "Remote edit"), false).unwrap();
+        let result = apply_remote(
+            &conn,
+            &remote("td-1", "proj", "Remote edit"),
+            ConflictPolicy::Manual,
+        )
+        .unwrap();
         assert!(matches!(result, ApplyResult::Updated));
 
         assert!(sync_conflicts(&conn).unwrap().is_empty());
@@ -1456,11 +1561,11 @@ mod tests {
 
         let mut deleted = remote("td-1", "proj", "Original");
         deleted.is_deleted = true;
-        let result = apply_remote(&conn, &deleted, false).unwrap();
+        let result = apply_remote(&conn, &deleted, ConflictPolicy::Manual).unwrap();
         assert!(matches!(result, ApplyResult::Conflict));
 
         resolve_conflict(&conn, "td-1", ConflictResolution::KeepHorae).unwrap();
-        let result = apply_remote(&conn, &deleted, false).unwrap();
+        let result = apply_remote(&conn, &deleted, ConflictPolicy::Manual).unwrap();
         assert!(matches!(result, ApplyResult::Unchanged));
 
         // 保留 Horae => 本地任务不被归档，且冲突记录被清除。
@@ -1475,7 +1580,7 @@ mod tests {
 
         let mut deleted = remote("td-1", "proj", "Original");
         deleted.is_deleted = true;
-        let result = apply_remote(&conn, &deleted, false).unwrap();
+        let result = apply_remote(&conn, &deleted, ConflictPolicy::Manual).unwrap();
         assert!(matches!(result, ApplyResult::Unchanged));
 
         // 本地没有改动 => 直接归档本地任务，不产生冲突。
@@ -1503,7 +1608,12 @@ mod tests {
         )
         .unwrap();
 
-        apply_remote(&conn, &remote("td-1", "proj", "Remote edit"), false).unwrap();
+        apply_remote(
+            &conn,
+            &remote("td-1", "proj", "Remote edit"),
+            ConflictPolicy::Manual,
+        )
+        .unwrap();
         assert_eq!(sync_conflicts(&conn).unwrap().len(), 1);
 
         // 裁决后仍留有记录（等待下一轮同步真正落地），但不再出现在待处理列表里。
@@ -1565,6 +1675,7 @@ mod option_tests {
             due: None,
             labels: Vec::new(),
             completed_at: None,
+            updated_at: None,
         }
     }
 
@@ -1587,7 +1698,12 @@ mod option_tests {
         edit_title(&conn, &id, "Local edit");
 
         // 远端也改了标题。开启 prefer_remote 时不应报冲突，而应直接采用远端版本。
-        let result = apply_remote(&conn, &remote("td-1", "proj", "Remote edit"), true).unwrap();
+        let result = apply_remote(
+            &conn,
+            &remote("td-1", "proj", "Remote edit"),
+            ConflictPolicy::Todoist,
+        )
+        .unwrap();
         assert!(
             matches!(result, ApplyResult::Updated),
             "prefer_remote 应直接更新而不是报冲突，实际: {result:?}"
@@ -1611,7 +1727,7 @@ mod option_tests {
 
         let mut deleted = remote("td-1", "proj", "Original");
         deleted.is_deleted = true;
-        let result = apply_remote(&conn, &deleted, true).unwrap();
+        let result = apply_remote(&conn, &deleted, ConflictPolicy::Todoist).unwrap();
         assert!(matches!(result, ApplyResult::Unchanged));
         assert!(
             tasks::get(&conn, &id).unwrap().archived_at.is_some(),
@@ -1626,7 +1742,12 @@ mod option_tests {
         let id = linked_task(&conn, "td-1", "Original");
         edit_title(&conn, &id, "Local edit");
 
-        let result = apply_remote(&conn, &remote("td-1", "proj", "Remote edit"), false).unwrap();
+        let result = apply_remote(
+            &conn,
+            &remote("td-1", "proj", "Remote edit"),
+            ConflictPolicy::Manual,
+        )
+        .unwrap();
         assert!(matches!(result, ApplyResult::Conflict));
         assert_eq!(tasks::get(&conn, &id).unwrap().title, "Local edit");
         assert_eq!(sync_conflicts(&conn).unwrap().len(), 1);
@@ -1773,6 +1894,8 @@ mod sync_integration_tests {
                 token_env: "TODOIST_API_TOKEN".to_string(),
                 delete_remote_on_archive: delete_on_archive,
                 prefer_remote_on_conflict: prefer_remote,
+                prefer_newer_on_conflict: false,
+                auto_sync_interval_mins: 0,
             }
         }
 
