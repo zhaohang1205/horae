@@ -143,7 +143,8 @@ Token 顺序任意。自动兼容中文全角标点（`＠ ～ ＊ ！ ［ ］ �
 | --- | --- | --- |
 | `h` `j` `k` `l` / 方向键 | **导航** | 栏间切换焦点 / 上下移动光标（`g` 跳首行、`G` 跳末行） |
 | `J` / `K` | **视图** | 快速切到 **今日** / **明日** 视图 |
-| `1`–`9`, `0` | **视图** | `1` 收件箱、`2` 下一步、`3` 已排程、`4` 等待中、`5` 将来/也许、`6` 参考资料、`7` 已完成、`8` 归档箱、`9` 标签库、`0` 金句 |
+
+| `1`–`9`, `0` | **视图** | `1` 收件箱、`2` 下一步、`3` 已排程、`4` 等待中、`5` 将来/也许、`6` 参考资料、`7` 已完成（按完成时间从新到旧；缺少时间的旧记录在末尾，同一完成时间按创建时间从新到旧）、`8` 归档箱、`9` 标签库、`0` 金句 |
 | `W` / `M` / `r` | **模块** | GTD 工作流图（`W`）/ 设置与 Profile（`M`）/ 4 步周回顾（`r`，按 `R` 下一步） |
 | `a` / `Enter` / `e` / `n` | **录入与编辑** | 捕获（`a`）、组织/编辑（`Enter`/`e`）、用 `$EDITOR` 编辑 Markdown 备注（`n`） |
 | `z` / `Z` | **详情控制** | 折叠/展开备注（`z`）/ 切换时间线模式（`Z`） |
@@ -162,6 +163,8 @@ Token 顺序任意。自动兼容中文全角标点（`＠ ～ ＊ ！ ［ ］ �
 ![horae 快捷键速查弹窗](../assets/screenshots/zh/help-cheatsheet.png)
 
 在**标签库**（`9`）按 `c` 新建标签、`D` 删除标签；在**设置页**（`M`）按 `n` 新建 Profile、`r` 重命名、`d` 删除、`s` 设为默认、`b` 开关提示音效、`p` 配置密码保护。
+
+设置页内的 **Todoist 双向同步**区块：`o` 配置项目与 Token 环境变量名、`y` 立即同步、`c` 查看并处理冲突。区块会显示当前项目、Token 是否可用、最近一次同步结果与待处理冲突数。冲突列表中 `j`/`k` 选择，`h` 保留 Horae 版本并回推 Todoist，`t` 采用 Todoist 版本，`Esc` 关闭。Token 只从环境变量读取，不会写入配置或数据库；修改项目 ID 或变量名会重置本地同步映射。已有任务和 Todoist 任务本身不受影响，但旧关联会丢失，下一次同步可能重新导入或推送任务。
 
 ### 模块开关（`F7`）
 
@@ -193,6 +196,7 @@ Token 顺序任意。自动兼容中文全角标点（`＠ ～ ＊ ！ ［ ］ �
 | `horae watch` | | Syncthing 手机桥 + ntfy/飞书推送守护进程（`--dir`、`--interval`、`--once`） |
 | `horae ntfy test` | | 发送测试推送到 ntfy |
 | `horae feishu <test\|due\|summary\|listen\|doctor\|sync>` | | 飞书 / Lark 卡片推送、WebSocket 机器人与 Tasks v2 双向同步 |
+| `horae todoist <configure\|sync\|status\|resolve>` | | 与一个 Todoist 项目双向同步（`resolve` 裁决冲突） |
 | `horae export` / `import <文件>` | | JSON 全量导出与导入（`--file`、`--replace`） |
 | `horae profile <list\|new\|rename\|rm\|set-default>` | | 管理多套独立 SQLite 数据集 |
 | `horae sound <status\|on\|off\|toggle\|test>` | `bell` | 声学建模和弦音效管理 |
@@ -312,6 +316,51 @@ omarchy plugin add https://github.com/zhaohang1205/horae_for_omarchy_shell.git -
 
 在 `config.json` 中配置 `feishu` 节点后，`horae watch` 会推送到期卡片与每日简报；执行 `horae feishu doctor` 检查配置连通性，`horae feishu listen` 可建立无需公网 IP 的 WebSocket 长连接，直接在手机飞书私聊机器人记任务、点卡片完成或改期；`horae feishu sync` 与飞书 Tasks v2 双向对账。
 
+### Todoist
+
+设置 API Token 后，可以直接配置并自动使用 Todoist Inbox。也可显式指定其他项目 ID：
+
+```sh
+export TODOIST_API_TOKEN=<你的个人 API Token>
+horae todoist configure
+horae todoist sync
+```
+
+省略 `--project-id` 时，Horae 会通过 Token 查找 Todoist 的 Inbox 项目并保存其真实 ID。要同步其他项目，可使用 `horae todoist configure --project-id <TODOIST_PROJECT_ID>`。可用以下命令列出项目名和 ID：
+
+```sh
+export TODOIST_API_TOKEN=<你的个人 API Token>
+curl -fsS https://api.todoist.com/api/v1/projects \
+  -H "Authorization: Bearer $TODOIST_API_TOKEN" |
+  jq -r '.results[] | "\(.name)\t\(.id)"'
+```
+
+配置好 Todoist 后，左侧栏会显示 `[y] 手动同步 Todoist`；焦点在左侧栏时可用上下键选中它，再按 `Enter` 或 `→` 同步。选中时中间栏显示同步配置与操作提示，右侧栏显示最近同步状态和冲突数。在任意普通视图也可按 `y` 立即同步并刷新列表。也可在 Todoist 配置弹层设置自动同步间隔（关闭、5、10、15 或 30 分钟）；自动同步仅在 Horae TUI 运行时执行，应用关闭时不会轮询。存在未解决冲突时会暂停自动同步，处理完冲突后继续。
+
+指定项目中已有的任务会导入 Horae。要把 Horae 中的任务推送到 Todoist，给它添加 `todoist` 标签（快速录入可写 `@todoist`）。关联任务同步标题、备注、截止时间、优先级、标签和完成状态；Todoist 删除任务会归档 Horae 任务。Horae 归档任务会保留 Todoist 侧任务，命令会报告仍在 Todoist 中活动的已归档关联任务。这是为了避免删除 Todoist 父任务时连带删除其子任务。默认情况下，两端同时修改同一任务时会报告冲突，等待人工裁决。Todoist 任务移出指定项目后会暂停同步但保留关联；移回后可继续同步，避免重复导入。
+
+同步范围是配置的单个 Todoist 项目：该项目中的任务会导入 Horae；Horae 中带 `@todoist` 的任务会推送到该项目。不会自动扫描 Todoist 其他项目中带 `todoist` 标签的任务。桌面快捷键启动 Horae 时，Token 也必须能被桌面会话读取；Omarchy 用户可使用 horae-omarchy 提供的 `horae-todoist-env` 配置启动环境。
+
+重复任务因两端的循环语义不同会跳过；Horae 的 Done 以外状态都映射为 Todoist 的进行中。Todoist 已完成任务接口一次最多查询 90 天范围，因此离线期间的完成状态应在 90 天内至少同步一次。`horae purge` 会永久删除本地历史，无法将删除同步到 Todoist。备份会保留当时已有的 Todoist 关联；若在首次推送前备份，首次推送后再恢复该备份，缺少关联的任务可能再次推送并产生重复项。
+
+`horae todoist status` 还会显示最近一次同步结果与待处理冲突列表。用
+`horae todoist resolve <TODOIST_TASK_ID> --side horae`（保留本地任务并回推 Todoist）或
+`--side todoist`（采用远端版本）裁决冲突；CLI 裁决只记录选择，随后运行
+`horae todoist sync` 才会应用选择并完成同步。设置页（`M`）
+提供同样的入口：`o` 配置、`y` 同步、`c` 查看并处理冲突。
+
+`configure` 支持以下可选开关：
+
+- `--delete-remote-on-archive`：**在 Horae 归档任务时，同时删除关联的 Todoist 任务**。
+  默认关闭——关闭时归档只影响本地，Todoist 任务保持不变，命令会报告仍活跃的已归档关联
+  数量。开启后两端删除行为一致，但要注意删除 Todoist 父任务会连带删除其子任务。
+- `--prefer-remote-on-conflict`：**两端同时修改同一任务时，以 Todoist 为准**。默认关闭——
+  关闭时同步会暂停并报告冲突，等你手动裁决；开启后直接采用 Todoist 的版本覆盖本地，
+  不再产生待处理冲突。
+- `--prefer-newer-on-conflict`：两端都有有效的更新时间且相差至少 5 秒时采用较新版本。时间缺失、差距不足 5 秒或涉及远端删除时仍需手动处理。默认使用手动裁决，与 `--prefer-remote-on-conflict` 互斥。
+
+在 TUI 按 `M` 打开设置，再按 `o`。用 `Tab` 选中「冲突策略」，从「手动选择」开始按两次空格即可切到「较新版本优先」。按 `Enter` 移到最后一项并保存，再按 `y` 重新判断已有冲突。仍需裁决的任务可在设置页按 `c` 查看，列表会显示两端已知的更新时间。
+
 ---
 
 ## 7. 安全加密、多数据集与备份
@@ -347,7 +396,7 @@ horae import --replace ~/horae-backup.json
 | 路径 | 内容 |
 | --- | --- |
 | `~/.config/horae/horae.db` | 默认 SQLite 数据库 |
-| `~/.config/horae/config.json` | Profile 与集成（ntfy / 飞书）配置 |
+| `~/.config/horae/config.json` | Profile 与集成（ntfy / 飞书 / Todoist）配置 |
 | `~/.config/horae/pomo.json` | 番茄钟运行时状态 |
 | `~/.config/horae/sync/` | Syncthing 手机桥同步目录 |
 

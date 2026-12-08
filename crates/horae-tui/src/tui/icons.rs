@@ -30,6 +30,7 @@ pub enum Icon {
     Tags,
     Quotes,
     Settings,
+    Sync,
     /// GTD 工作流说明视图
     Workflow,
     /// 当前选中行的前缀标记（Nerd: 󰄾）
@@ -198,6 +199,7 @@ pub fn glyph(kind: Icon, style: IconStyle) -> &'static str {
             Tags => "\u{f02b}",
             Quotes => "\u{f10d}",
             Settings => "\u{f013}",
+            Sync => "\u{f021}",
             Workflow => "\u{f0e8}",
             Active => "\u{f013e}",
             GroupDay => "\u{f017}",
@@ -226,6 +228,7 @@ pub fn glyph(kind: Icon, style: IconStyle) -> &'static str {
             Tags => "@",
             Quotes => "\"",
             Settings => "*",
+            Sync => "Y",
             Workflow => "G",
             Active => ">",
             GroupDay | GroupActive | GroupWaiting | GroupArchive | GroupModules | GroupKeys => "",
@@ -258,6 +261,7 @@ mod tests {
             Icon::Tags,
             Icon::Quotes,
             Icon::Settings,
+            Icon::Sync,
             Icon::Workflow,
             Icon::Active,
             Icon::Tomato,
