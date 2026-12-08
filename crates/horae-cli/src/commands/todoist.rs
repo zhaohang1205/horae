@@ -61,7 +61,7 @@ pub fn run(conn: &Connection, action: TodoistAction, profile: Option<&str>) -> R
                 conn.execute("DELETE FROM todoist_conflicts", [])?;
                 conn.execute("DELETE FROM task_todoist_links", [])?;
                 conn.execute("DELETE FROM todoist_sync_state", [])?;
-                println!("Todoist target changed; local sync mappings were reset. Existing tasks and old Todoist tasks were left untouched.");
+                println!("Todoist target changed; local sync mappings were reset. Existing tasks and old Todoist tasks were left untouched. Tasks may be imported or pushed again on the next sync if their old links were reset.");
             }
             println!("Todoist configured for profile `{name}` and project {project_id}.");
             println!(

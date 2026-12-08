@@ -500,8 +500,10 @@ fn process_remote_items(
             Ok(item) => item,
             Err(_) => continue,
         };
-        if remote.completed_at.is_some() || (remote.is_deleted && remote_checked(conn, &remote.id)?)
-        {
+        // A deleted item may be either a completion delta or a true deletion.
+        // Only the completion timestamp distinguishes the former; the last
+        // synced checked state must not turn a later deletion into completion.
+        if remote.completed_at.is_some() {
             remote.checked = true;
         }
         if remote.project_id != project_id {
@@ -534,17 +536,6 @@ fn mark_out_of_scope(conn: &Connection, remote_id: &str) -> Result<()> {
         [remote_id],
     )?;
     Ok(())
-}
-
-fn remote_checked(conn: &Connection, remote_id: &str) -> Result<bool> {
-    Ok(conn
-        .query_row(
-            "SELECT remote_checked FROM task_todoist_links WHERE todoist_id=?1",
-            [remote_id],
-            |row| row.get(0),
-        )
-        .optional()?
-        .unwrap_or(false))
 }
 
 struct CompletedBatch {
@@ -805,6 +796,11 @@ fn apply_remote(
         if remote_changed && !local_changed {
             update_from_remote(conn, &id, remote)?;
         }
+        // completed_at is not part of the content hash, so refresh it even
+        // when the checked state and task fields are otherwise unchanged.
+        if remote.checked {
+            set_remote_completed_at(conn, &id, remote.completed_at.as_deref())?;
+        }
         let updated = tasks::get(conn, &id)?;
         let tags = task_tags(conn, &id)?;
         conn.execute(
@@ -845,6 +841,7 @@ fn apply_remote(
     )?;
     if remote.checked {
         tasks::transition(conn, &task.id, Status::Done)?;
+        set_remote_completed_at(conn, &task.id, remote.completed_at.as_deref())?;
     }
     let task = tasks::get(conn, &task.id)?;
     save_link(conn, &task, &remote.id, &remote_hash)?;
@@ -884,6 +881,23 @@ fn update_from_remote(conn: &Connection, id: &str, remote: &RemoteTask) -> Resul
         ..Default::default()
     };
     tasks::modify(conn, id, &input)?;
+    if remote.checked {
+        set_remote_completed_at(conn, id, remote.completed_at.as_deref())?;
+    }
+    Ok(())
+}
+
+fn set_remote_completed_at(conn: &Connection, id: &str, completed_at: Option<&str>) -> Result<()> {
+    let Some(completed_at) = completed_at else {
+        return Ok(());
+    };
+    let timestamp = chrono::DateTime::parse_from_rfc3339(completed_at)
+        .with_context(|| format!("parse Todoist completion time {completed_at}"))?
+        .timestamp_millis();
+    conn.execute(
+        "UPDATE tasks SET completed_at=?1 WHERE id=?2",
+        params![timestamp, id],
+    )?;
     Ok(())
 }
 
@@ -1382,6 +1396,73 @@ mod tests {
             remote_due_ms(&task).unwrap(),
             Some(crate::time::local_to_utc_ms(local).unwrap())
         );
+    }
+
+    #[test]
+    fn imported_done_task_keeps_todoist_completion_time() {
+        let (_dir, conn) = crate::testutil::test_conn();
+        let mut item = remote("td-done", "proj", "Completed remotely");
+        item.checked = true;
+        item.completed_at = Some("2026-12-08T10:30:00Z".to_string());
+        assert!(matches!(
+            apply_remote(&conn, &item, ConflictPolicy::Manual).unwrap(),
+            ApplyResult::Imported
+        ));
+        let completed_at: i64 = conn
+            .query_row(
+                "SELECT completed_at FROM tasks WHERE title=?1",
+                [&item.content],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            completed_at,
+            chrono::DateTime::parse_from_rfc3339("2026-12-08T10:30:00Z")
+                .unwrap()
+                .timestamp_millis()
+        );
+    }
+
+    #[test]
+    fn linked_done_task_refreshes_remote_completion_time_without_content_changes() {
+        let (_dir, conn) = crate::testutil::test_conn();
+        let id = linked_task(&conn, "td-linked-done", "Already linked");
+        let mut item = remote("td-linked-done", "proj", "Already linked");
+        item.checked = true;
+        item.completed_at = Some("2026-12-08T10:30:00Z".to_string());
+        apply_remote(&conn, &item, ConflictPolicy::Manual).unwrap();
+        item.completed_at = Some("2026-12-07T09:15:00Z".to_string());
+        apply_remote(&conn, &item, ConflictPolicy::Manual).unwrap();
+        let completed_at: i64 = conn
+            .query_row("SELECT completed_at FROM tasks WHERE id=?1", [&id], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            completed_at,
+            chrono::DateTime::parse_from_rfc3339("2026-12-07T09:15:00Z")
+                .unwrap()
+                .timestamp_millis()
+        );
+    }
+
+    #[test]
+    fn deleted_task_is_not_mistaken_for_a_completion_from_old_link_state() {
+        let (_dir, conn) = crate::testutil::test_conn();
+        let id = linked_task(&conn, "td-deleted", "Was completed before");
+        conn.execute(
+            "UPDATE task_todoist_links SET remote_checked=1 WHERE todoist_id='td-deleted'",
+            [],
+        )
+        .unwrap();
+        let response = serde_json::json!({"items": [{
+            "id": "td-deleted", "project_id": "proj", "content": "Was completed before",
+            "description": "", "checked": false, "is_deleted": true, "priority": 1,
+            "labels": []
+        }]});
+        let mut stats = SyncStats::default();
+        process_remote_items(&conn, &response, "proj", &mut stats, ConflictPolicy::Manual).unwrap();
+        assert!(tasks::get(&conn, &id).unwrap().archived_at.is_some());
     }
 
     #[test]

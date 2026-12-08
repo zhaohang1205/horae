@@ -375,6 +375,9 @@ impl<'a> App<'a> {
     pub(crate) fn reload(&mut self) -> Result<()> {
         self.refresh()?;
         self.load_detail();
+        if !self.locked {
+            let _ = self.refresh_todoist_panel();
+        }
         Ok(())
     }
 

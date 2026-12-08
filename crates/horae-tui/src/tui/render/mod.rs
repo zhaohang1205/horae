@@ -20,6 +20,7 @@ use ratatui::{
     widgets::{Block, Borders, List, Paragraph},
     Frame,
 };
+use unicode_width::UnicodeWidthStr;
 
 pub(crate) trait AppRender {
     fn render(&mut self, f: &mut Frame);
@@ -1465,7 +1466,27 @@ impl<'a> AppRender for App<'a> {
                 ),
             ]));
 
-            let para = Paragraph::new(lines).block(block);
+            let content_width = area.width.saturating_sub(4);
+            let content_height = area.height.saturating_sub(2) as usize;
+            let content_width = content_width.max(1) as usize;
+            let rendered_lines: usize = lines
+                .iter()
+                .map(|line| {
+                    let width: usize = line
+                        .spans
+                        .iter()
+                        .map(|span| UnicodeWidthStr::width(span.content.as_ref()))
+                        .sum();
+                    width.saturating_add(content_width - 1) / content_width
+                })
+                .map(|wrapped| wrapped.max(1))
+                .sum();
+            let max_scroll = rendered_lines.saturating_sub(content_height);
+            let scroll = self.detail_scroll.min(max_scroll);
+            self.detail_scroll = scroll;
+            let para = Paragraph::new(lines)
+                .block(block)
+                .scroll((scroll.min(u16::MAX as usize) as u16, 0));
             f.render_widget(para, area);
             return;
         }

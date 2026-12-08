@@ -150,7 +150,7 @@ pub fn modify(conn: &Connection, id: &str, input: &ModifyInput) -> Result<Task> 
                     let to_str = new_status.to_string();
                     log_event(tx, id, event::EV_CLARIFIED, None, Some(&to_str), None, now)?;
                 }
-                if new_status == task::Status::Done && t.completed_at.is_none() {
+                if new_status == task::Status::Done {
                     t.completed_at = Some(now);
                 }
                 t.status = new_status;
@@ -535,7 +535,7 @@ pub fn transition(conn: &Connection, id: &str, to_status: task::Status) -> Resul
             }
         }
 
-        if to_status == task::Status::Done && t.completed_at.is_none() {
+        if to_status == task::Status::Done {
             t.completed_at = Some(now);
         }
         t.status = to_status;

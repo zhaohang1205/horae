@@ -165,7 +165,7 @@ The Done view sorts by completion time, newest first. Legacy tasks without a com
 
 In **Tags** (`9`): `c` creates a tag, `D` deletes one. In **Settings** (`M`): `n` creates a profile, `r` renames, `d` deletes, `s` sets default, `b` toggles sound effects, and `p` opens password settings.
 
-The **Todoist sync** section inside Settings: `o` configures the project and token environment variable, `y` syncs immediately, `c` views and resolves conflicts. The section shows the current project, whether the token is available, the result of the last sync, and the number of open conflicts. In the conflict list `j`/`k` select, `h` keeps the Horae version and pushes it back to Todoist, `t` keeps the Todoist version, and `Esc` closes the list. The token is only read from the environment variable and is never written to the config or the database; changing the project ID or variable name resets the local sync mappings (existing tasks and old Todoist tasks are left untouched).
+The **Todoist sync** section inside Settings: `o` configures the project and token environment variable, `y` syncs immediately, `c` views and resolves conflicts. The section shows the current project, whether the token is available, the result of the last sync, and the number of open conflicts. In the conflict list `j`/`k` select, `h` keeps the Horae version and pushes it back to Todoist, `t` keeps the Todoist version, and `Esc` closes the list. The token is only read from the environment variable and is never written to the config or the database; changing the project ID or variable name resets local sync mappings. Existing tasks and Todoist tasks are left untouched, but tasks may be imported or pushed again on the next sync if their old links were reset.
 
 ### Feature Toggles (`F7`)
 
@@ -343,7 +343,7 @@ Tasks already in the selected Todoist project are imported into Horae. To send a
 
 Sync is scoped to one configured Todoist project: tasks in that project are imported, and Horae tasks tagged `@todoist` are pushed to that project. Tasks carrying a `todoist` label in other Todoist projects are not discovered automatically. When launching Horae from desktop shortcuts, the desktop session must also receive the token; Omarchy users can use the `horae-todoist-env` helper from horae-omarchy.
 
-`horae todoist status` also shows the result of the last sync and the list of open conflicts. Resolve a conflict with `horae todoist resolve <TODOIST_TASK_ID> --side horae` (keep the local task and push it back to Todoist) or `--side todoist` (keep the remote version). Once resolved, the conflict no longer blocks the next sync. The Settings view (`M`) has the same controls: `o` configures, `y` syncs, `c` lists and resolves conflicts.
+`horae todoist status` also shows the result of the last sync and the list of open conflicts. Resolve a conflict with `horae todoist resolve <TODOIST_TASK_ID> --side horae` (keep the local task and push it back to Todoist) or `--side todoist` (keep the remote version). The CLI command records the choice; run `horae todoist sync` afterward to apply it. The Settings view (`M`) has the same controls: `o` configures, `y` syncs, `c` lists and resolves conflicts.
 
 `configure` supports the following optional switches:
 
@@ -353,7 +353,7 @@ Sync is scoped to one configured Todoist project: tasks in that project are impo
 
 In the TUI, press `M` for Settings and then `o` to open Todoist setup. Tab to **Conflict policy** and press Space twice from **Manual review** to select **Prefer newer**. Press `Enter` through the last field to save, then press `y` to reconsider existing conflicts. Press `c` in Settings to review remaining conflicts and see the available update times for both versions.
 
-Recurring tasks are skipped because the two products have different recurrence models. Horae GTD states other than Done map to Todoist's active state. Todoist's completed-task endpoint only accepts date windows up to three months, so run sync at least once within that period to reconcile completions that happened while offline. `horae purge` permanently removes local history and therefore cannot propagate a deletion to Todoist.
+Recurring tasks are skipped because the two products have different recurrence models. Horae GTD states other than Done map to Todoist's active state. Todoist's completed-task endpoint only accepts date windows up to 90 days, so run sync at least once within that period to reconcile completions that happened while offline. `horae purge` permanently removes local history and therefore cannot propagate a deletion to Todoist. Backups preserve Todoist links that exist at export time. If you export before the first push and restore that backup after pushing, the missing links can cause tasks to be pushed again as duplicates.
 
 ---
 

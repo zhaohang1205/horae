@@ -418,24 +418,13 @@ impl<'a> App<'a> {
                         "No unresolved conflicts."
                     )));
                 } else {
-                    let start = selected.saturating_sub(2);
-                    let end = (start + 5).min(conflicts.len());
-                    for (idx, conflict) in conflicts.iter().enumerate().take(end).skip(start) {
-                        let active = idx == *selected;
-                        let style = if active {
-                            Style::default()
-                                .fg(self.theme.bg)
-                                .bg(self.theme.accent)
-                                .add_modifier(Modifier::BOLD)
-                        } else {
-                            Style::default().fg(self.theme.fg)
-                        };
+                    if let Some(conflict) = conflicts.get(*selected) {
+                        let style = Style::default()
+                            .fg(self.theme.bg)
+                            .bg(self.theme.accent)
+                            .add_modifier(Modifier::BOLD);
                         lines.push(Line::from(Span::styled(
-                            format!(
-                                "{} {}",
-                                if active { "›" } else { " " },
-                                conflict.local_title
-                            ),
+                            format!("› {}", conflict.local_title),
                             style,
                         )));
                         lines.push(Line::from(vec![
@@ -490,6 +479,16 @@ impl<'a> App<'a> {
                         ]));
                         lines.push(Line::from(""));
                     }
+                    lines.insert(
+                        0,
+                        Line::from(tr!(
+                            self.lang,
+                            "冲突 {} / {}（用 j/k 切换）",
+                            "Conflict {} / {} (use j/k to switch)",
+                            selected + 1,
+                            conflicts.len()
+                        )),
+                    );
                     lines.push(Line::from(Span::styled(
                         tr!(
                             self.lang,

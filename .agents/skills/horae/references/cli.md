@@ -211,6 +211,7 @@ Token 从指定环境变量读取，不写入 Horae 配置。配置一个专用 
 `horae todoist status` 还会显示最近一次同步结果与待处理冲突列表。冲突用
 `horae todoist resolve <TODOIST_TASK_ID> --side horae`（保留本地任务并回推 Todoist）或
 `--side todoist`（采用远端版本）裁决；裁决后冲突不再阻塞下一次同步。
+CLI 裁决只记录选择；随后运行 `horae todoist sync` 才会应用选择并完成同步。
 
 TUI 设置页（`M`）内也有 Todoist 区块：`o` 配置、`y` 立即同步、`c` 查看并处理冲突。
 
